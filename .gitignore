@@ -1,0 +1,8 @@
+.evn
+.evn.local
+.evn.*.local
+*.key
+*.pem
+node_modules/
+.next/
+.DS_Store
