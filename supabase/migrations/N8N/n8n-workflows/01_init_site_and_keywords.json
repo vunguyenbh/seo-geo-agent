@@ -1,0 +1,342 @@
+{
+  "name": "01_Init_Site_And_Keywords",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "seo-agent/init-site",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-1",
+      "name": "1. Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "seo-agent-init-site"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"accepted\",\n  \"message\": \"SEO Agent Sprint 2 workflow started\"\n}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "node-respond-2",
+      "name": "2. Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-manual-mode",
+              "leftValue": "={{ $json.body.mode }}",
+              "rightValue": "manual_enrich",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-mode",
+      "name": "3. Check Mode (Manual vs Auto)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "sites",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').item.json.body.record.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "setup_status",
+              "fieldValue": "indexing"
+            }
+          ]
+        }
+      },
+      "id": "node-sb-indexing",
+      "name": "4A. Supabase: Set Indexing",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [880, 420]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('1. Webhook Trigger').item.json.body.record.domain.replace(/\\/$/, '') + '/sitemap.xml' }}",
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 15000
+        }
+      },
+      "id": "node-fetch-sitemap",
+      "name": "5A. Fetch Sitemap XML",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 420],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawXml = $input.first().json.data || '';\nconst domain = $('1. Webhook Trigger').first().json.body.record.domain;\nconst brandVoice = $('1. Webhook Trigger').first().json.body.record.brand_voice || 'expert_trustworthy';\nconst siteId = $('1. Webhook Trigger').first().json.body.record.id;\n\n// Trích xuất tối đa 25 URL từ sitemap bằng Regex gọn nhẹ\nconst locMatches = [...rawXml.matchAll(/<loc>(.*?)<\\/loc>/g)].map(m => m[1]);\nconst sampleUrls = locMatches.slice(0, 25);\n\nreturn [{\n  json: {\n    site_id: siteId,\n    domain: domain,\n    brand_voice: brandVoice,\n    source: 'ai_suggested',\n    context_text: sampleUrls.length > 0 \n      ? `Website: ${domain}\\nBrand Voice: ${brandVoice}\\nExisting URLs on site:\\n${sampleUrls.join('\\n')}`\n      : `Website: ${domain}\\nBrand Voice: ${brandVoice}\\n(New website or no public sitemap found)`\n  }\n}];"
+      },
+      "id": "node-parse-urls",
+      "name": "6A. Extract Sitemap URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('1. Webhook Trigger').first().json.body;\nconst manualList = body.keywords || [];\n\nreturn [{\n  json: {\n    site_id: body.site_id,\n    domain: body.domain || '',\n    brand_voice: body.brand_voice || 'expert_trustworthy',\n    source: 'manual',\n    context_text: `Raw keywords provided by user:\\n${manualList.join('\\n')}`\n  }\n}];"
+      },
+      "id": "node-prep-manual",
+      "name": "4B. Prep Manual Keywords",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 160]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"google/gemini-2.5-flash\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are an expert SEO & GEO (Generative Engine Optimization) Strategist. Analyze the input context (either existing website URLs to find content gaps, OR raw user-provided keywords to enrich). Return ONLY a valid JSON object with a single key 'items' containing an array of keyword objects. Each object MUST have: keyword (string), suggested_title (string), intent_tag ('informational' | 'commercial' | 'geo_target'), and ai_rationale (1 concise Vietnamese sentence explaining the SEO/GEO opportunity). If analyzing a website, generate 10 high-potential keywords. If enriching raw user keywords, process all provided keywords.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify($json.context_text) }}\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "node-agent3-llm",
+      "name": "7. Agent 3: Keyword & GEO Strategist",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1580, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const aiRaw = $input.first().json.choices[0].message.content;\nconst parsed = JSON.parse(aiRaw);\nconst items = parsed.items || [];\n\n// Lấy thông tin site_id và source từ nhánh chạy trước đó\nconst prevData = $('3. Check Mode (Manual vs Auto)').first().json.body.mode === 'manual_enrich'\n  ? $('4B. Prep Manual Keywords').first().json\n  : $('6A. Extract Sitemap URLs').first().json;\n\nreturn items.map(item => ({\n  json: {\n    site_id: prevData.site_id,\n    keyword: item.keyword,\n    suggested_title: item.suggested_title,\n    intent_tag: ['informational', 'commercial', 'geo_target'].includes(item.intent_tag) ? item.intent_tag : 'informational',\n    ai_rationale: item.ai_rationale,\n    source: prevData.source,\n    status: 'suggested'\n  }\n}));"
+      },
+      "id": "node-format-rows",
+      "name": "8. Format Rows for Supabase",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1800, 300]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "keywords",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "site_id",
+              "fieldValue": "={{ $json.site_id }}"
+            },
+            {
+              "fieldId": "keyword",
+              "fieldValue": "={{ $json.keyword }}"
+            },
+            {
+              "fieldId": "suggested_title",
+              "fieldValue": "={{ $json.suggested_title }}"
+            },
+            {
+              "fieldId": "intent_tag",
+              "fieldValue": "={{ $json.intent_tag }}"
+            },
+            {
+              "fieldId": "ai_rationale",
+              "fieldValue": "={{ $json.ai_rationale }}"
+            },
+            {
+              "fieldId": "source",
+              "fieldValue": "={{ $json.source }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $json.status }}"
+            }
+          ]
+        }
+      },
+      "id": "node-sb-insert-kw",
+      "name": "9. Supabase: Insert Keywords",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [2020, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "sites",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('8. Format Rows for Supabase').first().json.site_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "setup_status",
+              "fieldValue": "ready"
+            }
+          ]
+        }
+      },
+      "id": "node-sb-ready",
+      "name": "10. Supabase: Set Site Ready",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [2240, 300]
+    }
+  ],
+  "connections": {
+    "1. Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "2. Respond 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "3. Check Mode (Manual vs Auto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Check Mode (Manual vs Auto)": {
+      "main": [
+        [
+          {
+            "node": "4B. Prep Manual Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "4A. Supabase: Set Indexing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4A. Supabase: Set Indexing": {
+      "main": [
+        [
+          {
+            "node": "5A. Fetch Sitemap XML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5A. Fetch Sitemap XML": {
+      "main": [
+        [
+          {
+            "node": "6A. Extract Sitemap URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6A. Extract Sitemap URLs": {
+      "main": [
+        [
+          {
+            "node": "7. Agent 3: Keyword & GEO Strategist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4B. Prep Manual Keywords": {
+      "main": [
+        [
+          {
+            "node": "7. Agent 3: Keyword & GEO Strategist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Agent 3: Keyword & GEO Strategist": {
+      "main": [
+        [
+          {
+            "node": "8. Format Rows for Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Format Rows for Supabase": {
+      "main": [
+        [
+          {
+            "node": "9. Supabase: Insert Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Supabase: Insert Keywords": {
+      "main": [
+        [
+          {
+            "node": "10. Supabase: Set Site Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
