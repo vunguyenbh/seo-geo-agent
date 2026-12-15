@@ -8,12 +8,15 @@
         "responseMode": "responseNode",
         "options": {}
       },
-      "id": "node-webhook-1",
+      "id": "7e3b32cd-a203-4bbb-9e04-963ff9b32b20",
       "name": "1. Webhook Trigger",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [200, 300],
-      "webhookId": "seo-agent-init-site"
+      "position": [
+        0,
+        144
+      ],
+      "webhookId": "5eff3eda-e720-4942-8b8c-2f831c1f0945"
     },
     {
       "parameters": {
@@ -23,11 +26,14 @@
           "responseCode": 202
         }
       },
-      "id": "node-respond-2",
+      "id": "57f8450f-a014-4686-a6a1-3f3e9444a636",
       "name": "2. Respond 202 Accepted",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [420, 300]
+      "position": [
+        224,
+        144
+      ]
     },
     {
       "parameters": {
@@ -35,7 +41,8 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict"
+            "typeValidation": "strict",
+            "version": 1
           },
           "conditions": [
             {
@@ -52,11 +59,14 @@
         },
         "options": {}
       },
-      "id": "node-if-mode",
+      "id": "5bfe18d2-c1dc-456a-9164-9db39ce1428b",
       "name": "3. Check Mode (Manual vs Auto)",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [640, 300]
+      "position": [
+        448,
+        144
+      ]
     },
     {
       "parameters": {
@@ -67,7 +77,7 @@
             {
               "keyName": "id",
               "condition": "eq",
-              "keyValue": "={{ $('1. Webhook Trigger').item.json.body.record.id }}"
+              "keyValue": "={{ $('1. Webhook Trigger').item.json.body?.record?.id || $('1. Webhook Trigger').item.json.body?.body?.record?.id || $('1. Webhook Trigger').item.json.record?.id }}"
             }
           ]
         },
@@ -80,11 +90,20 @@
           ]
         }
       },
-      "id": "node-sb-indexing",
+      "id": "772a2d4b-26af-47a8-98e8-6e7d6de0eb23",
       "name": "4A. Supabase: Set Indexing",
       "type": "n8n-nodes-base.supabase",
       "typeVersion": 1,
-      "position": [880, 420]
+      "position": [
+        688,
+        256
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "VESsrDRqjSttNZgf",
+          "name": "Supabase account"
+        }
+      }
     },
     {
       "parameters": {
@@ -94,32 +113,41 @@
           "timeout": 15000
         }
       },
-      "id": "node-fetch-sitemap",
+      "id": "cb44e028-e85b-48be-baf0-324ad4c19fe9",
       "name": "5A. Fetch Sitemap XML",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 420],
+      "position": [
+        896,
+        256
+      ],
       "continueOnFail": true
     },
     {
       "parameters": {
-        "jsCode": "const rawXml = $input.first().json.data || '';\nconst domain = $('1. Webhook Trigger').first().json.body.record.domain;\nconst brandVoice = $('1. Webhook Trigger').first().json.body.record.brand_voice || 'expert_trustworthy';\nconst siteId = $('1. Webhook Trigger').first().json.body.record.id;\n\n// Trích xuất tối đa 25 URL từ sitemap bằng Regex gọn nhẹ\nconst locMatches = [...rawXml.matchAll(/<loc>(.*?)<\\/loc>/g)].map(m => m[1]);\nconst sampleUrls = locMatches.slice(0, 25);\n\nreturn [{\n  json: {\n    site_id: siteId,\n    domain: domain,\n    brand_voice: brandVoice,\n    source: 'ai_suggested',\n    context_text: sampleUrls.length > 0 \n      ? `Website: ${domain}\\nBrand Voice: ${brandVoice}\\nExisting URLs on site:\\n${sampleUrls.join('\\n')}`\n      : `Website: ${domain}\\nBrand Voice: ${brandVoice}\\n(New website or no public sitemap found)`\n  }\n}];"
+        "jsCode": "const rawXml = $input.first().json.data || '';\n\n// Lấy dữ liệu linh hoạt cho cả payload thật từ Supabase và payload test curl\nconst triggerJson = $('1. Webhook Trigger').first().json;\nconst record = triggerJson.body?.record || triggerJson.body?.body?.record || triggerJson.record || {};\n\nconst domain = record.domain || '';\nconst brandVoice = record.brand_voice || 'expert_trustworthy';\nconst siteId = record.id || '';\n\n// Export 25 URL from sitemap with Regex\nconst locMatches = [...rawXml.matchAll(/<loc>(.*?)<\\/loc>/g)].map(m => m[1].trim());\nconst sampleUrls = locMatches.slice(0, 25);\n\nreturn [{\n  json: {\n    site_id: siteId,\n    domain: domain,\n    brand_voice: brandVoice,\n    source: 'ai_suggested',\n    context_text: sampleUrls.length > 0 \n      ? `Website: ${domain}\\nBrand Voice: ${brandVoice}\\nExisting URLs on site:\\n${sampleUrls.join('\\n')}`\n      : `Website: ${domain}\\nBrand Voice: ${brandVoice}\\n(New website or no public sitemap found)`\n  }\n}];"
       },
-      "id": "node-parse-urls",
+      "id": "1c6ca812-293c-41ee-9526-b07d99acc3e2",
       "name": "6A. Extract Sitemap URLs",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1320, 420]
+      "position": [
+        1120,
+        256
+      ]
     },
     {
       "parameters": {
         "jsCode": "const body = $('1. Webhook Trigger').first().json.body;\nconst manualList = body.keywords || [];\n\nreturn [{\n  json: {\n    site_id: body.site_id,\n    domain: body.domain || '',\n    brand_voice: body.brand_voice || 'expert_trustworthy',\n    source: 'manual',\n    context_text: `Raw keywords provided by user:\\n${manualList.join('\\n')}`\n  }\n}];"
       },
-      "id": "node-prep-manual",
+      "id": "4be32a60-6324-4e7c-9a80-3dccef77592e",
       "name": "4B. Prep Manual Keywords",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1100, 160]
+      "position": [
+        896,
+        0
+      ]
     },
     {
       "parameters": {
@@ -129,28 +157,39 @@
         "nodeCredentialType": "openRouterApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"model\": \"google/gemini-2.5-flash\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are an expert SEO & GEO (Generative Engine Optimization) Strategist. Analyze the input context (either existing website URLs to find content gaps, OR raw user-provided keywords to enrich). Return ONLY a valid JSON object with a single key 'items' containing an array of keyword objects. Each object MUST have: keyword (string), suggested_title (string), intent_tag ('informational' | 'commercial' | 'geo_target'), and ai_rationale (1 concise Vietnamese sentence explaining the SEO/GEO opportunity). If analyzing a website, generate 10 high-potential keywords. If enriching raw user keywords, process all provided keywords.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify($json.context_text) }}\n    }\n  ]\n}",
+        "jsonBody": "={\n  \"model\": \"google/gemini-3-flash-preview\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are an expert SEO & GEO (Generative Engine Optimization) Strategist. Analyze the input context (either existing website URLs to find content gaps, OR raw user-provided keywords to enrich). Return ONLY a valid JSON object with a single key 'items' containing an array of keyword objects. Each object MUST have: keyword (string), suggested_title (string), intent_tag ('informational' | 'commercial' | 'geo_target'), and ai_rationale (1 concise Vietnamese sentence explaining the SEO/GEO opportunity). If analyzing a website, generate 10 high-potential keywords. If enriching raw user keywords, process all provided keywords.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify($json.context_text) }}\n    }\n  ]\n}",
         "options": {}
       },
-      "id": "node-agent3-llm",
+      "id": "1714b3f0-726a-41f2-80b2-75a7cb9f41cc",
       "name": "7. Agent 3: Keyword & GEO Strategist",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1580, 300]
+      "position": [
+        1376,
+        144
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "MzwOoXqXQYZQ4xKZ",
+          "name": "OpenRouter account"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "const aiRaw = $input.first().json.choices[0].message.content;\nconst parsed = JSON.parse(aiRaw);\nconst items = parsed.items || [];\n\n// Lấy thông tin site_id và source từ nhánh chạy trước đó\nconst prevData = $('3. Check Mode (Manual vs Auto)').first().json.body.mode === 'manual_enrich'\n  ? $('4B. Prep Manual Keywords').first().json\n  : $('6A. Extract Sitemap URLs').first().json;\n\nreturn items.map(item => ({\n  json: {\n    site_id: prevData.site_id,\n    keyword: item.keyword,\n    suggested_title: item.suggested_title,\n    intent_tag: ['informational', 'commercial', 'geo_target'].includes(item.intent_tag) ? item.intent_tag : 'informational',\n    ai_rationale: item.ai_rationale,\n    source: prevData.source,\n    status: 'suggested'\n  }\n}));"
+        "jsCode": "const aiResponse = $input.first().json;\nconst rawContent = aiResponse.choices?.[0]?.message?.content || '[]';\nconst cleanJson = rawContent.replace(/```json\\s*/gi, '').replace(/```\\s*/g, '').trim();\n\nlet parsed = JSON.parse(cleanJson);\n\n// Find the array regardless of wrapper key name\nlet keywordsList = [];\nif (Array.isArray(parsed)) {\n  keywordsList = parsed;\n} else if (parsed && typeof parsed === 'object') {\n  const firstArray = Object.values(parsed).find(val => Array.isArray(val));\n  keywordsList = firstArray || [];\n}\n\nconst triggerJson = $('1. Webhook Trigger').first().json;\nconst record = triggerJson.body?.record || triggerJson.body?.body?.record || triggerJson.record || {};\n\nconst siteId = record.id || '';\nconst isManual = Boolean(record.manual_keywords && record.manual_keywords.trim().length > 0);\nconst source = isManual ? 'manual' : 'ai_suggested';\n\nreturn keywordsList.map(item => {\n  const kw = typeof item === 'string'\n    ? item\n    : (item.keyword || item.term || item.query || item.topic || item.title || Object.values(item).find(v => typeof v === 'string') || '');\n  return {\n    json: {\n      site_id: siteId,\n      keyword: String(kw).trim(),\n      search_intent: item.search_intent || item.intent || 'informational',\n      geo_question: item.geo_question || item.question || '',\n      priority: Number(item.priority || 1),\n      source: source,\n      status: 'pending'\n    }\n  };\n}).filter(row => row.json.keyword.length > 0);"
       },
-      "id": "node-format-rows",
+      "id": "12318b9e-e3a1-4bbd-95c0-bd417de20b05",
       "name": "8. Format Rows for Supabase",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1800, 300]
+      "position": [
+        1600,
+        144
+      ]
     },
     {
       "parameters": {
-        "operation": "create",
         "tableId": "keywords",
         "fieldsUi": {
           "fieldValues": [
@@ -185,11 +224,20 @@
           ]
         }
       },
-      "id": "node-sb-insert-kw",
+      "id": "2ac0d8b9-4c54-44b9-a3db-6dbb2cd183c6",
       "name": "9. Supabase: Insert Keywords",
       "type": "n8n-nodes-base.supabase",
       "typeVersion": 1,
-      "position": [2020, 300]
+      "position": [
+        1824,
+        144
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "VESsrDRqjSttNZgf",
+          "name": "Supabase account"
+        }
+      }
     },
     {
       "parameters": {
@@ -213,13 +261,23 @@
           ]
         }
       },
-      "id": "node-sb-ready",
+      "id": "b872fd89-646e-466a-9365-ca26159c9a80",
       "name": "10. Supabase: Set Site Ready",
       "type": "n8n-nodes-base.supabase",
       "typeVersion": 1,
-      "position": [2240, 300]
+      "position": [
+        2048,
+        144
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "VESsrDRqjSttNZgf",
+          "name": "Supabase account"
+        }
+      }
     }
   ],
+  "pinData": {},
   "connections": {
     "1. Webhook Trigger": {
       "main": [
@@ -338,5 +396,18 @@
         ]
       ]
     }
-  }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "ae2f8b27-05de-4a60-b59a-8ba7c695e296",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0f2e506e8db2c423d7a2dfc50fd42add8d9e1580f6d221b69811761810d20df7"
+  },
+  "nodeGroups": [],
+  "id": "zkU67yTizbf7gBDL",
+  "tags": []
 }
