@@ -1,0 +1,193 @@
+{
+  "name": "03_Publish_To_WordPress",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "seo-agent/publish-wp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "w3-webhook",
+      "name": "1. Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "webhookId": "seo-agent-publish-wp"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"publishing\",\n  \"message\": \"Publishing article to WordPress\"\n}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "w3-respond",
+      "name": "2. Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "articles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.article_id }}"
+            }
+          ]
+        }
+      },
+      "id": "w3-get-article",
+      "name": "3A. Get Article Content",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [620, 300]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "sites",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.site_id }}"
+            }
+          ]
+        }
+      },
+      "id": "w3-get-site",
+      "name": "3B. Get Site CMS Credentials",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [840, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const article = $('3A. Get Article Content').first().json;\nconst site = $('3B. Get Site CMS Credentials').first().json;\nconst body = $('1. Webhook Trigger').first().json.body;\n\nconst domain = (site.domain || '').replace(/\\/$/, '');\nconst wpUser = site.cms_credentials?.username || body.wp_username || '';\nconst wpAppPass = site.cms_credentials?.app_password || body.wp_app_password || '';\nconst authToken = Buffer.from(`${wpUser}:${wpAppPass}`).toString('base64');\n\n// Nhúng JSON-LD Schema vào cuối nội dung HTML nếu có\nlet finalHtml = article.content_html || '';\nif (article.schema_json_ld && Object.keys(article.schema_json_ld).length > 0) {\n  finalHtml += `\\n<script type=\"application/ld+json\">${JSON.stringify(article.schema_json_ld)}</script>`;\n}\n\nreturn [{\n  json: {\n    article_id: article.id,\n    endpoint: `${domain}/wp-json/wp/v2/posts`,\n    authHeader: `Basic ${authToken}`,\n    postPayload: {\n      title: article.title,\n      slug: article.slug,\n      excerpt: article.meta_description || '',\n      content: finalHtml,\n      status: body.publish_status || 'draft'\n    }\n  }\n}];"
+      },
+      "id": "w3-prep-wp",
+      "name": "4. Prep WordPress Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1060, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.endpoint }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $json.authHeader }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.postPayload) }}",
+        "options": {}
+      },
+      "id": "w3-post-wp",
+      "name": "5. Agent 9: Publish to WordPress",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1280, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "articles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('4. Prep WordPress Payload').first().json.article_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "published"
+            },
+            {
+              "fieldId": "cms_post_id",
+              "fieldValue": "={{ String($json.id) }}"
+            },
+            {
+              "fieldId": "published_url",
+              "fieldValue": "={{ $json.link }}"
+            },
+            {
+              "fieldId": "published_at",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            },
+            {
+              "fieldId": "current_step_label",
+              "fieldValue": "Đã xuất bản thành công lên WordPress!"
+            }
+          ]
+        }
+      },
+      "id": "w3-update-sb",
+      "name": "6. Supabase: Mark Published",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1500, 300]
+    }
+  ],
+  "connections": {
+    "1. Webhook Trigger": {
+      "main": [
+        [{ "node": "2. Respond 202 Accepted", "type": "main", "index": 0 }]
+      ]
+    },
+    "2. Respond 202 Accepted": {
+      "main": [
+        [{ "node": "3A. Get Article Content", "type": "main", "index": 0 }]
+      ]
+    },
+    "3A. Get Article Content": {
+      "main": [
+        [{ "node": "3B. Get Site CMS Credentials", "type": "main", "index": 0 }]
+      ]
+    },
+    "3B. Get Site CMS Credentials": {
+      "main": [
+        [{ "node": "4. Prep WordPress Payload", "type": "main", "index": 0 }]
+      ]
+    },
+    "4. Prep WordPress Payload": {
+      "main": [
+        [
+          {
+            "node": "5. Agent 9: Publish to WordPress",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Agent 9: Publish to WordPress": {
+      "main": [
+        [{ "node": "6. Supabase: Mark Published", "type": "main", "index": 0 }]
+      ]
+    }
+  }
+}
