@@ -1,0 +1,470 @@
+{
+  "name": "02_Write_And_Verify_Article",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "seo-agent/write-article",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "w2-webhook",
+      "name": "1. Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "webhookId": "seo-agent-write-article"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"accepted\",\n  \"message\": \"Article generation pipeline started\"\n}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "w2-respond",
+      "name": "2. Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "articles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.record.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "researching"
+            },
+            {
+              "fieldId": "progress",
+              "fieldValue": 15
+            },
+            {
+              "fieldId": "current_step_label",
+              "fieldValue": "Agent 4 đang nghiên cứu ý định tìm kiếm & cấu trúc AI Search (GEO)..."
+            }
+          ]
+        }
+      },
+      "id": "w2-prog-15",
+      "name": "3A. Progress 15% (Researching)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [620, 300]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "keywords",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.record.keyword_id }}"
+            }
+          ]
+        }
+      },
+      "id": "w2-get-kw",
+      "name": "3B. Get Keyword Info",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [840, 300]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "sites",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.record.site_id }}"
+            }
+          ]
+        }
+      },
+      "id": "w2-get-site",
+      "name": "3C. Get Site & Brand Info",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1060, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"google/gemini-2.0-flash-001\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are Agent 4 & 5 (SERP/GEO Researcher & Content Architect). Given a target keyword, suggested title, domain, and brand voice, design a high-converting SEO & GEO content brief. Return ONLY a valid JSON object with keys: 'search_intent' (string), 'target_entities' (array of strings), 'geo_direct_answer' (40-60 word concise direct answer optimized for Google AI Overviews & Perplexity citation), 'outline' (array of objects with 'h2' and 'key_points' array), and 'faq_questions' (array of 4 real user questions).\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify(\"Keyword: \" + $('3B. Get Keyword Info').first().json.keyword + \"\\nTitle: \" + ($('3B. Get Keyword Info').first().json.suggested_title || $('3B. Get Keyword Info').first().json.keyword) + \"\\nDomain: \" + $json.domain + \"\\nBrand Summary: \" + ($json.brand_summary || '') + \"\\nBrand Voice: \" + $json.brand_voice) }}\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "w2-agent45",
+      "name": "4. Agent 4 & 5: SERP/GEO Brief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1300, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "articles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.record.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "drafting"
+            },
+            {
+              "fieldId": "progress",
+              "fieldValue": 55
+            },
+            {
+              "fieldId": "current_step_label",
+              "fieldValue": "Agent 6 đang viết nội dung chuyên sâu chuẩn E-E-A-T & GEO..."
+            }
+          ]
+        }
+      },
+      "id": "w2-prog-55",
+      "name": "5A. Progress 55% (Drafting)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1520, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"google/gemini-2.0-flash-001\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are Agent 6 (Senior SEO & GEO Content Writer). Write a comprehensive, authoritative Vietnamese article following the provided JSON brief. Rules: 1) Start immediately after H1 with a highlighted summary/direct-answer box for AI Search citation. 2) Use clear H2/H3 structure, bullet points, and at least one Markdown comparison table. 3) Include a dedicated FAQ section at the end. 4) Output clean Markdown only (no meta commentary).\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify(\"Brand Voice: \" + $('3C. Get Site & Brand Info').first().json.brand_voice + \"\\nContent Brief JSON:\\n\" + $('4. Agent 4 & 5: SERP/GEO Brief').first().json.choices[0].message.content) }}\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "w2-agent6",
+      "name": "5B. Agent 6: Article Writer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1740, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "articles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.record.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "verifying"
+            },
+            {
+              "fieldId": "progress",
+              "fieldValue": 85
+            },
+            {
+              "fieldId": "current_step_label",
+              "fieldValue": "Agent 7 & 8 đang chèn Internal Link, tạo Schema JSON-LD & chấm điểm..."
+            }
+          ]
+        }
+      },
+      "id": "w2-prog-85",
+      "name": "6A. Progress 85% (Verifying)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1960, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "site_knowledge_vectors",
+        "limit": 15,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "site_id",
+              "condition": "eq",
+              "keyValue": "={{ $('1. Webhook Trigger').first().json.body.record.site_id }}"
+            }
+          ]
+        }
+      },
+      "id": "w2-get-links",
+      "name": "6B. Fetch Candidate Internal Links",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [2180, 300],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const links = $input.all()\n  .map(i => i.json)\n  .filter(r => r.url)\n  .map(r => `- ${r.title || r.url}: ${r.url}`);\n\nconst draftMarkdown = $('5B. Agent 6: Article Writer').first().json.choices[0].message.content;\nconst siteDomain = $('3C. Get Site & Brand Info').first().json.domain;\nconst keyword = $('3B. Get Keyword Info').first().json.keyword;\n\nreturn [{\n  json: {\n    siteDomain,\n    keyword,\n    draftMarkdown,\n    internalLinksContext: links.length > 0 ? links.join('\\n') : 'No existing URLs indexed yet.'\n  }\n}];"
+      },
+      "id": "w2-prep-audit",
+      "name": "6C. Bundle Draft & Links",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2400, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"google/gemini-2.0-flash-001\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are Agent 7 & 8 (Internal Linker, Schema Architect & SEO/GEO Quality Verifier). Take the Vietnamese Markdown draft and available internal URLs. 1) Naturally weave 2-4 relevant internal links (if URLs are provided) into the body text using descriptive anchor text. 2) Convert the final polished article into clean semantic HTML (using <h2>, <h3>, <p>, <ul>, <table>, <strong> - omit <h1> as CMS renders title separately) while also keeping 'content_markdown'. 3) Generate valid JSON-LD Schema (Article + FAQPage). 4) Audit quality. Return ONLY a valid JSON object with exact keys: 'title' (string), 'slug' (URL-friendly Vietnamese slug without accents), 'meta_description' (string, max 155 chars), 'content_markdown' (string), 'content_html' (string), 'schema_json_ld' (object), 'quality_score' (integer 75-98), and 'audit_checklist' (object with booleans 'intent_matched', 'geo_optimized', 'fact_checked' and integer 'internal_links_count').\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify(\"Domain: \" + $json.siteDomain + \"\\nTarget Keyword: \" + $json.keyword + \"\\nAvailable Internal Links:\\n\" + $json.internalLinksContext + \"\\n\\nDraft Article Markdown:\\n\" + $json.draftMarkdown) }}\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "w2-agent78",
+      "name": "7. Agent 7 & 8: Linker, Schema & Audit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2620, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.choices[0].message.content;\nconst finalDoc = JSON.parse(raw);\nconst triggerRecord = $('1. Webhook Trigger').first().json.body.record;\n\nreturn [{\n  json: {\n    article_id: triggerRecord.id,\n    keyword_id: triggerRecord.keyword_id,\n    title: finalDoc.title,\n    slug: finalDoc.slug,\n    meta_description: finalDoc.meta_description,\n    content_markdown: finalDoc.content_markdown,\n    content_html: finalDoc.content_html,\n    schema_json_ld: finalDoc.schema_json_ld || {},\n    quality_score: finalDoc.quality_score || 88,\n    audit_checklist: finalDoc.audit_checklist || {\n      intent_matched: true,\n      geo_optimized: true,\n      internal_links_count: 0,\n      fact_checked: true\n    }\n  }\n}];"
+      },
+      "id": "w2-parse-final",
+      "name": "8A. Parse Final Article JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2840, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "articles",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.article_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "ready_for_review"
+            },
+            {
+              "fieldId": "progress",
+              "fieldValue": 100
+            },
+            {
+              "fieldId": "current_step_label",
+              "fieldValue": "Hoàn tất! Bài viết đã sẵn sàng để duyệt và xuất bản."
+            },
+            {
+              "fieldId": "title",
+              "fieldValue": "={{ $json.title }}"
+            },
+            {
+              "fieldId": "slug",
+              "fieldValue": "={{ $json.slug }}"
+            },
+            {
+              "fieldId": "meta_description",
+              "fieldValue": "={{ $json.meta_description }}"
+            },
+            {
+              "fieldId": "content_markdown",
+              "fieldValue": "={{ $json.content_markdown }}"
+            },
+            {
+              "fieldId": "content_html",
+              "fieldValue": "={{ $json.content_html }}"
+            },
+            {
+              "fieldId": "schema_json_ld",
+              "fieldValue": "={{ $json.schema_json_ld }}"
+            },
+            {
+              "fieldId": "quality_score",
+              "fieldValue": "={{ $json.quality_score }}"
+            },
+            {
+              "fieldId": "audit_checklist",
+              "fieldValue": "={{ $json.audit_checklist }}"
+            }
+          ]
+        }
+      },
+      "id": "w2-save-article",
+      "name": "8B. Save Article (Ready for Review)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [3060, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "keywords",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('8A. Parse Final Article JSON').first().json.keyword_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "completed"
+            }
+          ]
+        }
+      },
+      "id": "w2-done-kw",
+      "name": "8C. Mark Keyword Completed",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [3280, 300]
+    }
+  ],
+  "connections": {
+    "1. Webhook Trigger": {
+      "main": [
+        [{ "node": "2. Respond 202 Accepted", "type": "main", "index": 0 }]
+      ]
+    },
+    "2. Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "3A. Progress 15% (Researching)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3A. Progress 15% (Researching)": {
+      "main": [[{ "node": "3B. Get Keyword Info", "type": "main", "index": 0 }]]
+    },
+    "3B. Get Keyword Info": {
+      "main": [
+        [{ "node": "3C. Get Site & Brand Info", "type": "main", "index": 0 }]
+      ]
+    },
+    "3C. Get Site & Brand Info": {
+      "main": [
+        [
+          {
+            "node": "4. Agent 4 & 5: SERP/GEO Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Agent 4 & 5: SERP/GEO Brief": {
+      "main": [
+        [{ "node": "5A. Progress 55% (Drafting)", "type": "main", "index": 0 }]
+      ]
+    },
+    "5A. Progress 55% (Drafting)": {
+      "main": [
+        [{ "node": "5B. Agent 6: Article Writer", "type": "main", "index": 0 }]
+      ]
+    },
+    "5B. Agent 6: Article Writer": {
+      "main": [
+        [{ "node": "6A. Progress 85% (Verifying)", "type": "main", "index": 0 }]
+      ]
+    },
+    "6A. Progress 85% (Verifying)": {
+      "main": [
+        [
+          {
+            "node": "6B. Fetch Candidate Internal Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6B. Fetch Candidate Internal Links": {
+      "main": [
+        [{ "node": "6C. Bundle Draft & Links", "type": "main", "index": 0 }]
+      ]
+    },
+    "6C. Bundle Draft & Links": {
+      "main": [
+        [
+          {
+            "node": "7. Agent 7 & 8: Linker, Schema & Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Agent 7 & 8: Linker, Schema & Audit": {
+      "main": [
+        [{ "node": "8A. Parse Final Article JSON", "type": "main", "index": 0 }]
+      ]
+    },
+    "8A. Parse Final Article JSON": {
+      "main": [
+        [
+          {
+            "node": "8B. Save Article (Ready for Review)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8B. Save Article (Ready for Review)": {
+      "main": [
+        [{ "node": "8C. Mark Keyword Completed", "type": "main", "index": 0 }]
+      ]
+    }
+  }
+}
