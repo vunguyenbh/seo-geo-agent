@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import {
   Globe,
@@ -11,9 +11,17 @@ import {
   Loader2,
   CheckCircle2,
   ExternalLink,
+  AlertCircle,
+  Info,
+  X,
 } from "lucide-react";
 
 type Tab = "sites" | "keywords" | "articles";
+
+type ToastState = {
+  type: "success" | "error" | "info";
+  message: string;
+} | null;
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<Tab>("sites");
@@ -28,22 +36,44 @@ export default function DashboardPage() {
   const [brandVoice, setBrandVoice] = useState("expert_trustworthy");
   const [bulkText, setBulkText] = useState("");
   const [enrichMode, setEnrichMode] = useState<"quick" | "ai">("ai");
-  const [loading, setLoading] = useState(false);
+
+  // Granular loading states
+  const [addingSite, setAddingSite] = useState(false);
+  const [addingKeywords, setAddingKeywords] = useState(false);
+  const [writingKeywordId, setWritingKeywordId] = useState<string | null>(null);
+  const [publishingAction, setPublishingAction] = useState<
+    "draft" | "publish" | null
+  >(null);
+
+  // Toast notification state
+  const [toast, setToast] = useState<ToastState>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = (type: "success" | "error" | "info", message: string) => {
+    setToast({ type, message });
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 5000);
+  };
 
   const loadData = async () => {
-    const { data: s } = await supabase
+    const { data: s, error: sErr } = await supabase
       .from("sites")
       .select("*")
       .order("created_at", { ascending: false });
-    if (s && s.length > 0) {
+
+    if (sErr) {
+      showToast("error", `Failed to load sites: ${sErr.message}`);
+    } else if (s) {
       setSites(s);
-      if (!selectedSiteId) setSelectedSiteId(s[0].id);
+      if (s.length > 0 && !selectedSiteId) setSelectedSiteId(s[0].id);
     }
+
     const { data: k } = await supabase
       .from("keywords")
       .select("*")
       .order("created_at", { ascending: false });
     if (k) setKeywords(k);
+
     const { data: a } = await supabase
       .from("articles")
       .select("*")
@@ -77,31 +107,56 @@ export default function DashboardPage() {
         loadData,
       )
       .subscribe();
+
     return () => {
       supabase.removeChannel(channel);
+      if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, [selectedSiteId]);
 
   // Screen 1: Add Website -> triggers Workflow 1 (Branch 4A)
   const handleAddSite = async () => {
-    if (!domain.trim()) return;
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("sites")
-      .insert({
-        domain: domain.trim(),
-        brand_voice: brandVoice,
-        platform: "wordpress",
-        setup_status: "pending",
-      })
-      .select()
-      .single();
-    if (!error && data) {
-      setDomain("");
-      setSelectedSiteId(data.id);
-      setActiveTab("keywords");
+    const cleaned = domain.trim();
+    if (!cleaned) {
+      showToast(
+        "error",
+        "Please enter a valid website URL (e.g. https://example.com).",
+      );
+      return;
     }
-    setLoading(false);
+
+    setAddingSite(true);
+    try {
+      const { data, error } = await supabase
+        .from("sites")
+        .insert({
+          domain: cleaned,
+          brand_voice: brandVoice,
+          platform: "wordpress",
+          setup_status: "pending",
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      if (data) {
+        setDomain("");
+        setSelectedSiteId(data.id);
+        setActiveTab("keywords");
+        showToast(
+          "success",
+          `Website "${cleaned}" added. Sitemap crawl started.`,
+        );
+      }
+    } catch (err: any) {
+      showToast(
+        "error",
+        err?.message || "Unable to add website. Please try again.",
+      );
+    } finally {
+      setAddingSite(false);
+    }
   };
 
   // Screen 2: Manual / Bulk Keyword Input (2 modes)
@@ -110,50 +165,108 @@ export default function DashboardPage() {
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
-    if (!list.length || !selectedSiteId) return;
-    setLoading(true);
 
-    if (enrichMode === "quick") {
-      const rows = list.map((kw) => ({
-        site_id: selectedSiteId,
-        keyword: kw,
-        suggested_title: kw,
-        intent_tag: "commercial",
-        source: "manual",
-        ai_rationale: "Manually added keyword",
-        status: "suggested",
-      }));
-      await supabase.from("keywords").insert(rows);
-    } else {
-      const site = sites.find((s) => s.id === selectedSiteId);
-      await fetch(process.env.NEXT_PUBLIC_N8N_INIT_WEBHOOK!, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "manual_enrich",
-          site_id: selectedSiteId,
-          domain: site?.domain || "",
-          brand_voice: site?.brand_voice || "expert_trustworthy",
-          keywords: list,
-        }),
-      });
+    if (!selectedSiteId) {
+      showToast("error", "Please select or add a website first.");
+      return;
     }
-    setBulkText("");
-    setLoading(false);
+    if (!list.length) {
+      showToast("error", "Please enter at least one keyword (one per line).");
+      return;
+    }
+
+    setAddingKeywords(true);
+    try {
+      if (enrichMode === "quick") {
+        const rows = list.map((kw) => ({
+          site_id: selectedSiteId,
+          keyword: kw,
+          suggested_title: kw,
+          intent_tag: "commercial",
+          source: "manual",
+          ai_rationale: "Manually added keyword",
+          status: "suggested",
+        }));
+
+        const { error } = await supabase.from("keywords").insert(rows);
+        if (error) throw error;
+
+        showToast(
+          "success",
+          `Added ${list.length} keyword(s) in Quick Add mode.`,
+        );
+      } else {
+        const webhookUrl = process.env.NEXT_PUBLIC_N8N_INIT_WEBHOOK;
+        if (!webhookUrl)
+          throw new Error(
+            "Missing NEXT_PUBLIC_N8N_INIT_WEBHOOK configuration.",
+          );
+
+        const site = sites.find((s) => s.id === selectedSiteId);
+        const res = await fetch(webhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "manual_enrich",
+            site_id: selectedSiteId,
+            domain: site?.domain || "",
+            brand_voice: site?.brand_voice || "expert_trustworthy",
+            keywords: list,
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(`AI keyword workflow failed (HTTP ${res.status}).`);
+        }
+
+        showToast(
+          "info",
+          `Sent ${list.length} keyword(s) to AI for title & intent analysis.`,
+        );
+      }
+
+      setBulkText("");
+    } catch (err: any) {
+      showToast(
+        "error",
+        err?.message || "Failed to add keywords. Please try again.",
+      );
+    } finally {
+      setAddingKeywords(false);
+    }
   };
 
   // Screen 2 -> 3: Click "Write Article" -> triggers Workflow 2 via Supabase Webhook
   const handleWriteArticle = async (kw: any) => {
-    setLoading(true);
-    await supabase.from("articles").insert({
-      site_id: kw.site_id,
-      keyword_id: kw.id,
-      status: "queued",
-      progress: 0,
-      current_step_label: "Queued — waiting for Agent 4...",
-    });
-    setActiveTab("articles");
-    setLoading(false);
+    setWritingKeywordId(kw.id);
+    try {
+      const { data, error } = await supabase
+        .from("articles")
+        .insert({
+          site_id: kw.site_id,
+          keyword_id: kw.id,
+          status: "queued",
+          progress: 0,
+          current_step_label: "Queued — waiting for Agent 4...",
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      if (data) {
+        setSelectedArticle(data);
+      }
+      setActiveTab("articles");
+      showToast(
+        "success",
+        `Article queued for "${kw.keyword}". Tracking live progress...`,
+      );
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to queue article.");
+    } finally {
+      setWritingKeywordId(null);
+    }
   };
 
   // Screen 3: Publish to WordPress -> triggers Workflow 3
@@ -161,16 +274,41 @@ export default function DashboardPage() {
     articleId: string,
     publishStatus: "draft" | "publish",
   ) => {
-    setLoading(true);
-    await fetch(process.env.NEXT_PUBLIC_N8N_PUBLISH_WEBHOOK!, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        article_id: articleId,
-        publish_status: publishStatus,
-      }),
-    });
-    setLoading(false);
+    setPublishingAction(publishStatus);
+    try {
+      const webhookUrl = process.env.NEXT_PUBLIC_N8N_PUBLISH_WEBHOOK;
+      if (!webhookUrl)
+        throw new Error(
+          "Missing NEXT_PUBLIC_N8N_PUBLISH_WEBHOOK configuration.",
+        );
+
+      const res = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          article_id: articleId,
+          publish_status: publishStatus,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`WordPress publishing failed (HTTP ${res.status}).`);
+      }
+
+      showToast(
+        "success",
+        publishStatus === "draft"
+          ? "Draft sent to WordPress. Status will update shortly."
+          : "Publishing article to WordPress. Status will update shortly.",
+      );
+    } catch (err: any) {
+      showToast(
+        "error",
+        err?.message || "Unable to reach publishing workflow.",
+      );
+    } finally {
+      setPublishingAction(null);
+    }
   };
 
   const filteredKeywords = keywords.filter(
@@ -182,6 +320,35 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed top-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm max-w-md ${
+            toast.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : toast.type === "error"
+                ? "bg-red-50 border-red-200 text-red-800"
+                : "bg-blue-50 border-blue-200 text-blue-800"
+          }`}
+        >
+          {toast.type === "success" && (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          {toast.type === "error" && (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
+          {toast.type === "info" && <Info className="w-4 h-4 shrink-0" />}
+          <span className="flex-1">{toast.message}</span>
+          <button
+            onClick={() => setToast(null)}
+            className="opacity-60 hover:opacity-100"
+            aria-label="Close notification"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Sparkles className="w-6 h-6 text-indigo-600" />
@@ -234,11 +401,13 @@ export default function DashboardPage() {
                 placeholder="https://example.com"
                 value={domain}
                 onChange={(e) => setDomain(e.target.value)}
+                disabled={addingSite}
               />
               <select
                 className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
                 value={brandVoice}
                 onChange={(e) => setBrandVoice(e.target.value)}
+                disabled={addingSite}
               >
                 <option value="expert_trustworthy">Expert & Trustworthy</option>
                 <option value="friendly_conversational">
@@ -248,10 +417,11 @@ export default function DashboardPage() {
               </select>
               <button
                 onClick={handleAddSite}
-                disabled={loading}
-                className="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
+                disabled={addingSite}
+                className="flex items-center justify-center gap-2 bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-indigo-700 disabled:opacity-60"
               >
-                {loading
+                {addingSite && <Loader2 className="w-4 h-4 animate-spin" />}
+                {addingSite
                   ? "Initializing..."
                   : "Initialize Site & Crawl Sitemap"}
               </button>
@@ -293,6 +463,7 @@ export default function DashboardPage() {
                 }
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
+                disabled={addingKeywords}
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-4 text-sm">
@@ -301,6 +472,7 @@ export default function DashboardPage() {
                       type="radio"
                       checked={enrichMode === "ai"}
                       onChange={() => setEnrichMode("ai")}
+                      disabled={addingKeywords}
                     />
                     AI Analyze & Generate Titles (Workflow 1 - 4B)
                   </label>
@@ -309,16 +481,24 @@ export default function DashboardPage() {
                       type="radio"
                       checked={enrichMode === "quick"}
                       onChange={() => setEnrichMode("quick")}
+                      disabled={addingKeywords}
                     />
                     Quick Add (No AI tokens)
                   </label>
                 </div>
                 <button
                   onClick={handleBulkKeywords}
-                  disabled={loading}
-                  className="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
+                  disabled={addingKeywords}
+                  className="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-indigo-700 disabled:opacity-60"
                 >
-                  Add Keywords
+                  {addingKeywords && (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  )}
+                  {addingKeywords
+                    ? enrichMode === "ai"
+                      ? "Analyzing with AI..."
+                      : "Adding..."
+                    : "Add Keywords"}
                 </button>
               </div>
             </div>
@@ -335,36 +515,56 @@ export default function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {filteredKeywords.map((kw) => (
-                    <tr key={kw.id}>
-                      <td className="py-3 font-medium">{kw.keyword}</td>
-                      <td className="py-3 text-slate-600">
-                        {kw.suggested_title}
-                      </td>
-                      <td className="py-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-xs ${
-                            kw.source === "manual"
-                              ? "bg-blue-50 text-blue-700"
-                              : "bg-purple-50 text-purple-700"
-                          }`}
-                        >
-                          {kw.source === "manual" ? "Manual" : "AI Suggested"}
-                        </span>
-                      </td>
-                      <td className="py-3 text-xs text-slate-500">
-                        {kw.intent_tag}
-                      </td>
-                      <td className="py-3 text-right">
-                        <button
-                          onClick={() => handleWriteArticle(kw)}
-                          className="text-xs bg-slate-900 text-white px-3 py-1.5 rounded-md hover:bg-slate-700"
-                        >
-                          Write Article
-                        </button>
+                  {filteredKeywords.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="py-6 text-center text-slate-500 text-sm"
+                      >
+                        No keywords yet for this site. Add some above to begin.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredKeywords.map((kw) => {
+                      const isQueuing = writingKeywordId === kw.id;
+                      return (
+                        <tr key={kw.id}>
+                          <td className="py-3 font-medium">{kw.keyword}</td>
+                          <td className="py-3 text-slate-600">
+                            {kw.suggested_title}
+                          </td>
+                          <td className="py-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-xs ${
+                                kw.source === "manual"
+                                  ? "bg-blue-50 text-blue-700"
+                                  : "bg-purple-50 text-purple-700"
+                              }`}
+                            >
+                              {kw.source === "manual"
+                                ? "Manual"
+                                : "AI Suggested"}
+                            </span>
+                          </td>
+                          <td className="py-3 text-xs text-slate-500">
+                            {kw.intent_tag}
+                          </td>
+                          <td className="py-3 text-right">
+                            <button
+                              onClick={() => handleWriteArticle(kw)}
+                              disabled={isQueuing}
+                              className="inline-flex items-center gap-1.5 text-xs bg-slate-900 text-white px-3 py-1.5 rounded-md hover:bg-slate-700 disabled:opacity-60"
+                            >
+                              {isQueuing && (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              )}
+                              {isQueuing ? "Queuing..." : "Write Article"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -450,20 +650,37 @@ export default function DashboardPage() {
                             onClick={() =>
                               handlePublishWP(selectedArticle.id, "draft")
                             }
-                            disabled={selectedArticle.progress < 100}
-                            className="text-xs border border-slate-300 px-3 py-2 rounded-lg hover:bg-slate-50 disabled:opacity-40"
+                            disabled={
+                              selectedArticle.progress < 100 ||
+                              publishingAction !== null
+                            }
+                            className="flex items-center gap-1.5 text-xs border border-slate-300 px-3 py-2 rounded-lg hover:bg-slate-50 disabled:opacity-40"
                           >
-                            Save WP Draft
+                            {publishingAction === "draft" && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            {publishingAction === "draft"
+                              ? "Saving Draft..."
+                              : "Save WP Draft"}
                           </button>
                           <button
                             onClick={() =>
                               handlePublishWP(selectedArticle.id, "publish")
                             }
-                            disabled={selectedArticle.progress < 100}
+                            disabled={
+                              selectedArticle.progress < 100 ||
+                              publishingAction !== null
+                            }
                             className="flex items-center gap-1.5 text-xs bg-indigo-600 text-white px-3 py-2 rounded-lg hover:bg-indigo-700 disabled:opacity-40"
                           >
-                            <Send className="w-3.5 h-3.5" /> Publish to
-                            WordPress
+                            {publishingAction === "publish" ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            {publishingAction === "publish"
+                              ? "Publishing..."
+                              : "Publish to WordPress"}
                           </button>
                         </>
                       )}
