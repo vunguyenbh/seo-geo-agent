@@ -14,6 +14,8 @@ import {
   AlertCircle,
   Info,
   X,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 
 type Tab = "sites" | "keywords" | "articles";
@@ -22,6 +24,11 @@ type ToastState = {
   type: "success" | "error" | "info";
   message: string;
 } | null;
+
+const ACTIVE_SITE_STORAGE_KEY = "seo_geo_active_site_id";
+
+const normalizeDomain = (url: string) =>
+  url.trim().toLowerCase().replace(/\/+$/, "");
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<Tab>("sites");
@@ -39,6 +46,7 @@ export default function DashboardPage() {
 
   // Granular loading states
   const [addingSite, setAddingSite] = useState(false);
+  const [deletingSiteId, setDeletingSiteId] = useState<string | null>(null);
   const [addingKeywords, setAddingKeywords] = useState(false);
   const [writingKeywordId, setWritingKeywordId] = useState<string | null>(null);
   const [publishingAction, setPublishingAction] = useState<
@@ -48,11 +56,44 @@ export default function DashboardPage() {
   // Toast notification state
   const [toast, setToast] = useState<ToastState>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedArticleIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedArticleIdRef.current = selectedArticle?.id ?? null;
+  }, [selectedArticle]);
 
   const showToast = (type: "success" | "error" | "info", message: string) => {
     setToast({ type, message });
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 5000);
+  };
+
+  // Reset session for new users or after finishing/publishing an article
+  const handleResetSession = (clearStorage = true, notify = false) => {
+    if (clearStorage && typeof window !== "undefined") {
+      localStorage.removeItem(ACTIVE_SITE_STORAGE_KEY);
+    }
+    setSelectedSiteId("");
+    setSelectedArticle(null);
+    setDomain("");
+    setBulkText("");
+    setActiveTab("sites");
+    if (notify) {
+      showToast("info", "Session reset. Ready for a new website or run.");
+    }
+  };
+
+  // Select an existing website and persist it for returning users
+  const handleSelectSite = (siteId: string) => {
+    if (!siteId) {
+      handleResetSession(true, false);
+      return;
+    }
+    setSelectedSiteId(siteId);
+    setSelectedArticle(null);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(ACTIVE_SITE_STORAGE_KEY, siteId);
+    }
   };
 
   const loadData = async () => {
@@ -65,7 +106,6 @@ export default function DashboardPage() {
       showToast("error", `Failed to load sites: ${sErr.message}`);
     } else if (s) {
       setSites(s);
-      if (s.length > 0 && !selectedSiteId) setSelectedSiteId(s[0].id);
     }
 
     const { data: k } = await supabase
@@ -80,13 +120,29 @@ export default function DashboardPage() {
       .order("created_at", { ascending: false });
     if (a) {
       setArticles(a);
-      if (selectedArticle) {
-        const updated = a.find((item: any) => item.id === selectedArticle.id);
+      if (selectedArticleIdRef.current) {
+        const updated = a.find(
+          (item: any) => item.id === selectedArticleIdRef.current,
+        );
         if (updated) setSelectedArticle(updated);
       }
     }
   };
 
+  // Restore returning user session from localStorage once on mount
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedSiteId = localStorage.getItem(ACTIVE_SITE_STORAGE_KEY);
+      if (savedSiteId) {
+        setSelectedSiteId(savedSiteId);
+      } else {
+        setSelectedSiteId("");
+        setActiveTab("sites");
+      }
+    }
+  }, []);
+
+  // Load Supabase data & subscribe to realtime updates
   useEffect(() => {
     loadData();
     const channel = supabase
@@ -112,15 +168,30 @@ export default function DashboardPage() {
       supabase.removeChannel(channel);
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [selectedSiteId]);
+  }, []);
 
-  // Screen 1: Add Website -> triggers Workflow 1 (Branch 4A)
+  // Screen 1: Add Website -> triggers Workflow 1 (or restores existing site & its saved keywords)
   const handleAddSite = async () => {
     const cleaned = domain.trim();
     if (!cleaned) {
       showToast(
         "error",
         "Please enter a valid website URL (e.g. https://example.com).",
+      );
+      return;
+    }
+
+    // Check if returning user entered an already-existing website
+    const existingSite = sites.find(
+      (s) => normalizeDomain(s.domain) === normalizeDomain(cleaned),
+    );
+    if (existingSite) {
+      handleSelectSite(existingSite.id);
+      setDomain("");
+      setActiveTab("keywords");
+      showToast(
+        "info",
+        `Welcome back! Loaded saved keywords for "${existingSite.domain}".`,
       );
       return;
     }
@@ -142,7 +213,7 @@ export default function DashboardPage() {
 
       if (data) {
         setDomain("");
-        setSelectedSiteId(data.id);
+        handleSelectSite(data.id);
         setActiveTab("keywords");
         showToast(
           "success",
@@ -156,6 +227,33 @@ export default function DashboardPage() {
       );
     } finally {
       setAddingSite(false);
+    }
+  };
+
+  // Screen 1: Delete Website from Supabase
+  const handleDeleteSite = async (site: any) => {
+    const confirmed = window.confirm(
+      `Delete "${site.domain}" and all associated keywords/articles? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingSiteId(site.id);
+    try {
+      const { error } = await supabase.from("sites").delete().eq("id", site.id);
+      if (error) throw error;
+
+      setSites((prev) => prev.filter((item) => item.id !== site.id));
+      if (selectedSiteId === site.id) {
+        handleResetSession(true, false);
+      }
+      showToast("success", `Deleted "${site.domain}".`);
+    } catch (err: any) {
+      showToast(
+        "error",
+        err?.message || "Unable to delete website. Please try again.",
+      );
+    } finally {
+      setDeletingSiteId(null);
     }
   };
 
@@ -269,7 +367,7 @@ export default function DashboardPage() {
     }
   };
 
-  // Screen 3: Publish to WordPress -> triggers Workflow 3
+  // Screen 3: Publish to WordPress -> triggers Workflow 3 and resets session on publish
   const handlePublishWP = async (
     articleId: string,
     publishStatus: "draft" | "publish",
@@ -295,12 +393,20 @@ export default function DashboardPage() {
         throw new Error(`WordPress publishing failed (HTTP ${res.status}).`);
       }
 
-      showToast(
-        "success",
-        publishStatus === "draft"
-          ? "Draft sent to WordPress. Status will update shortly."
-          : "Publishing article to WordPress. Status will update shortly.",
-      );
+      if (publishStatus === "draft") {
+        showToast(
+          "success",
+          "Draft sent to WordPress. Status will update shortly.",
+        );
+      } else {
+        showToast(
+          "success",
+          "Published to WordPress! Resetting session for the next run...",
+        );
+        setTimeout(() => {
+          handleResetSession(true, false);
+        }, 2500);
+      }
     } catch (err: any) {
       showToast(
         "error",
@@ -311,11 +417,17 @@ export default function DashboardPage() {
     }
   };
 
-  const filteredKeywords = keywords.filter(
-    (k) => !selectedSiteId || k.site_id === selectedSiteId,
-  );
-  const filteredArticles = articles.filter(
-    (a) => !selectedSiteId || a.site_id === selectedSiteId,
+  // Filter strictly by selectedSiteId so new users see a clean state
+  const filteredKeywords = selectedSiteId
+    ? keywords.filter((k) => k.site_id === selectedSiteId)
+    : [];
+  const filteredArticles = selectedSiteId
+    ? articles.filter((a) => a.site_id === selectedSiteId)
+    : [];
+
+  // Track which keyword IDs already have articles written
+  const writtenKeywordIds = new Set(
+    filteredArticles.map((a) => a.keyword_id).filter(Boolean),
   );
 
   return (
@@ -349,23 +461,35 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Sparkles className="w-6 h-6 text-indigo-600" />
           <h1 className="font-bold text-lg">SEO & GEO Multi-Agent Platform</h1>
         </div>
-        <select
-          className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-slate-50 min-w-[200px]"
-          value={selectedSiteId}
-          onChange={(e) => setSelectedSiteId(e.target.value)}
-        >
-          {sites.length === 0 && <option value="">No sites added yet</option>}
-          {sites.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.domain} ({s.setup_status})
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-slate-50 min-w-[220px]"
+            value={selectedSiteId}
+            onChange={(e) => handleSelectSite(e.target.value)}
+          >
+            <option value="">-- Select or add a website --</option>
+            {sites.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.domain} ({s.setup_status})
+              </option>
+            ))}
+          </select>
+          {selectedSiteId && (
+            <button
+              onClick={() => handleResetSession(true, true)}
+              className="flex items-center gap-1.5 border border-slate-300 rounded-lg px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
+              title="Start a new session"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              New Session
+            </button>
+          )}
+        </div>
       </header>
 
       <nav className="max-w-6xl mx-auto px-6 pt-6 flex gap-2">
@@ -435,12 +559,40 @@ export default function DashboardPage() {
                 sites.map((s) => (
                   <div
                     key={s.id}
-                    className="p-3 flex items-center justify-between text-sm"
+                    className={`w-full p-3 flex items-center justify-between text-sm hover:bg-slate-50 transition ${
+                      selectedSiteId === s.id ? "bg-indigo-50/40" : ""
+                    }`}
                   >
-                    <span className="font-medium">{s.domain}</span>
-                    <span className="px-2 py-0.5 rounded-full text-xs bg-slate-100 text-slate-700">
-                      {s.setup_status}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSelectSite(s.id);
+                        setActiveTab("keywords");
+                      }}
+                      className="flex-1 flex items-center justify-between pr-3 text-left"
+                    >
+                      <span className="font-medium">{s.domain}</span>
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-slate-100 text-slate-700">
+                        {s.setup_status}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteSite(s);
+                      }}
+                      disabled={deletingSiteId === s.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 disabled:opacity-50"
+                      title={`Delete ${s.domain}`}
+                    >
+                      {deletingSiteId === s.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      Delete
+                    </button>
                   </div>
                 ))
               )}
@@ -511,14 +663,25 @@ export default function DashboardPage() {
                     <th className="py-2">Suggested Title</th>
                     <th className="py-2">Source</th>
                     <th className="py-2">Intent</th>
+                    <th className="py-2">Status</th>
                     <th className="py-2 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {filteredKeywords.length === 0 ? (
+                  {!selectedSiteId ? (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
+                        className="py-6 text-center text-slate-500 text-sm"
+                      >
+                        Please select or add a website in Tab 1 to view its
+                        saved keywords.
+                      </td>
+                    </tr>
+                  ) : filteredKeywords.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
                         className="py-6 text-center text-slate-500 text-sm"
                       >
                         No keywords yet for this site. Add some above to begin.
@@ -527,6 +690,7 @@ export default function DashboardPage() {
                   ) : (
                     filteredKeywords.map((kw) => {
                       const isQueuing = writingKeywordId === kw.id;
+                      const isWritten = writtenKeywordIds.has(kw.id);
                       return (
                         <tr key={kw.id}>
                           <td className="py-3 font-medium">{kw.keyword}</td>
@@ -549,6 +713,17 @@ export default function DashboardPage() {
                           <td className="py-3 text-xs text-slate-500">
                             {kw.intent_tag}
                           </td>
+                          <td className="py-3">
+                            {isWritten ? (
+                              <span className="px-2 py-0.5 rounded-full text-xs bg-emerald-50 text-emerald-700 font-medium">
+                                Written
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-xs bg-slate-100 text-slate-600">
+                                Pending
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 text-right">
                             <button
                               onClick={() => handleWriteArticle(kw)}
@@ -558,7 +733,11 @@ export default function DashboardPage() {
                               {isQueuing && (
                                 <Loader2 className="w-3 h-3 animate-spin" />
                               )}
-                              {isQueuing ? "Queuing..." : "Write Article"}
+                              {isQueuing
+                                ? "Queuing..."
+                                : isWritten
+                                  ? "Write Again"
+                                  : "Write Article"}
                             </button>
                           </td>
                         </tr>
@@ -578,7 +757,11 @@ export default function DashboardPage() {
               <h3 className="font-semibold text-sm">
                 Articles Queue (Realtime)
               </h3>
-              {filteredArticles.length === 0 ? (
+              {!selectedSiteId ? (
+                <p className="text-xs text-slate-500">
+                  Select a website first to view its articles queue.
+                </p>
+              ) : filteredArticles.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No articles yet. Start one from the Keyword Pipeline tab.
                 </p>
